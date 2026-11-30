@@ -27,6 +27,7 @@ from cogs.utils import (
     get_autoplay_recommendations,
     extract_youtube_video_id,
 )
+from cogs.lyrics import search_lyrics, split_chunks
 
 # Hardcoded tuning for busy servers (adjust in code if needed).
 SEARCH_RESOLVE_MAX_RETRIES = 5
@@ -1178,6 +1179,34 @@ class Music(commands.Cog):
         req_name = requester.display_name if requester else "Unknown"
         embed.set_footer(text=f"Requested by {req_name}", icon_url=requester.display_avatar.url if requester else None)
         await self._send_status(ctx, embed=embed)
+
+    @commands.command(name='lyrics', aliases=['ly', 'lirik'])
+    async def lyrics(self, ctx: commands.Context, *, query: Optional[str] = None) -> None:
+        title = query
+        if not title and ctx.guild:
+            entry = self._get_state(ctx.guild.id).current_song
+            if entry:
+                title = entry.get('title')
+        if not title:
+            await ctx.send("Usage: `!lyrics <judul lagu>` or play something first.")
+            return
+
+        async with ctx.typing():
+            item = await search_lyrics(title)
+        if not item:
+            await ctx.send(f"❌ Lirik tidak ditemukan untuk **{title}**.")
+            return
+
+        chunks = split_chunks(item["plainLyrics"])
+        head = discord.Embed(
+            title=f"🎤 {item.get('trackName') or title}",
+            description=f"**{item.get('artistName') or 'Unknown'}**\n\n{chunks[0]}",
+            color=discord.Color.blurple(),
+        )
+        head.set_footer(text="Source: lrclib.net")
+        await ctx.send(embed=head)
+        for chunk in chunks[1:]:
+            await ctx.send(embed=discord.Embed(description=chunk, color=discord.Color.blurple()))
 
 class MusicPlayerView(discord.ui.View):
     def __init__(self, cog: "Music", guild_id: int):

@@ -21,6 +21,7 @@ from cogs.utils import (
     get_autoplay_recommendations,
     extract_youtube_video_id,
 )
+from cogs.lyrics import search_lyrics, split_chunks
 
 
 
@@ -749,6 +750,33 @@ class MusicLavalink(commands.Cog):
             icon_url=requester.display_avatar.url if requester else None,
         )
         await ctx.send(embed=embed)
+
+    @commands.command(name="lyrics", aliases=["ly", "lirik"])
+    async def lyrics(self, ctx: commands.Context, *, query: Optional[str] = None) -> None:
+        player = ctx.voice_client
+        title = query
+        if not title and isinstance(player, wavelink.Player) and player.current:
+            title = player.current.title
+        if not title:
+            await ctx.send("Usage: `!lyrics <judul lagu>` or play something first.")
+            return
+
+        async with ctx.typing():
+            item = await search_lyrics(title)
+        if not item:
+            await ctx.send(f"❌ Lirik tidak ditemukan untuk **{title}**.")
+            return
+
+        chunks = split_chunks(item["plainLyrics"])
+        head = discord.Embed(
+            title=f"🎤 {item.get('trackName') or title}",
+            description=f"**{item.get('artistName') or 'Unknown'}**\n\n{chunks[0]}",
+            color=discord.Color.blurple(),
+        )
+        head.set_footer(text="Source: lrclib.net")
+        await ctx.send(embed=head)
+        for chunk in chunks[1:]:
+            await ctx.send(embed=discord.Embed(description=chunk, color=discord.Color.blurple()))
 
 
 class MusicPlayerView(discord.ui.View):

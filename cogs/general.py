@@ -141,6 +141,7 @@ class General(commands.Cog):
             "`!pause (ps)` - Jeda lagu\n"
             "`!resume (res)` - Lanjut lagu\n"
             "`!nowplaying (np)` - Lagu yang sedang diputar\n"
+            "`!lyrics (ly, lirik) [judul]` - Lirik lagu (search internet)\n"
             "`!skip (s) [index]` - Lewati lagu (opsional: ke urutan tertentu)\n"
             "`!remove (r) <index|clear [index]>` - Hapus lagu dari queue\n"
             "`!clear (cq)` - Bersihkan queue dengan cepat\n"

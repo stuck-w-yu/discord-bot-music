@@ -1,5 +1,6 @@
 discord.py[voice]
-yt-dlp
+# [default] = yt-dlp-ejs solver, [deno] = JS runtime it needs for YouTube nsig challenges
+yt-dlp[default,deno]
 PyNaCl
 python-dotenv
 ffmpeg-python

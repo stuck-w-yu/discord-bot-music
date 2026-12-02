@@ -195,6 +195,17 @@ class Music(commands.Cog):
 
         self.ffmpeg_options = OptimizedFFmpegOptions.get('standard')
         self.ytdl = yt_dlp.YoutubeDL(self.yt_dlp_options)
+
+        # YouTube format extraction needs a JS runtime (nsig challenge) or everything
+        # fails with "Requested format is not available" / "The page needs to be reloaded".
+        if not any(name in self.ytdl.params.get('js_runtimes', {}) for name in ('deno', 'node', 'bun')):
+            print("⚠️ No JS runtime configured for yt-dlp; YouTube extraction will fail. Install yt-dlp[deno].")
+        else:
+            available = [name for name, rt in self.ytdl._js_runtimes.items() if rt and rt.info]
+            if available:
+                print(f"🧩 yt-dlp JS runtime: {', '.join(available)}")
+            else:
+                print("⚠️ No JS runtime binary found on PATH; YouTube extraction will fail.")
         
         # Spotify Init
         client_id = os.getenv('SPOTIPY_CLIENT_ID')

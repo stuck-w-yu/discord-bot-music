@@ -215,12 +215,6 @@ async def extract_info_with_ytdl(ytdl, query: str) -> Optional[Dict[str, Any]]:
         fallback_opts.pop('audioformat', None)
         fallback_opts['skip_download'] = True
         fallback_opts['ignoreerrors'] = True
-        fallback_opts['extractor_args'] = {
-            'youtube': {
-                # 'android' needs a PO token and now answers 400; keep clients that still work cookieless.
-                'player_client': ['tv', 'web_safari', 'ios', 'mweb']
-            }
-        }
 
         # Step 1: Retry without cookiefile (stale/expired cookies frequently trigger HTTP 400 on searches)
         if 'cookiefile' in fallback_opts:

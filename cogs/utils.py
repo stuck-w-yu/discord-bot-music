@@ -217,7 +217,8 @@ async def extract_info_with_ytdl(ytdl, query: str) -> Optional[Dict[str, Any]]:
         fallback_opts['ignoreerrors'] = True
         fallback_opts['extractor_args'] = {
             'youtube': {
-                'player_client': ['android', 'web', 'tv']
+                # 'android' needs a PO token and now answers 400; keep clients that still work cookieless.
+                'player_client': ['tv', 'web_safari', 'ios', 'mweb']
             }
         }
 

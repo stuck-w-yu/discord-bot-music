@@ -33,6 +33,7 @@ from cogs.lyrics import search_lyrics, split_chunks
 SEARCH_RESOLVE_MAX_RETRIES = 5
 SEARCH_RESOLVE_RETRY_DELAY_SEC = 3.0
 YTDLP_CONCURRENCY = 1
+MAX_CONSECUTIVE_SKIPS = 10
 
 
 def _votes_needed(vc: discord.VoiceProtocol) -> int:
@@ -301,6 +302,10 @@ class Music(commands.Cog):
     async def _save_queues_async(self) -> None:
         await asyncio.to_thread(self.save_queues)
 
+    async def cog_unload(self) -> None:
+        if self._save_queues_task and not self._save_queues_task.done():
+            self._save_queues_task.cancel()
+
     def save_queues(self) -> None:
         try:
             data: Dict[str, Any] = {}
@@ -344,6 +349,10 @@ class Music(commands.Cog):
                   print(f"Bot disconnected from {member.guild.name}. Attempting recovery...")
                   await asyncio.sleep(2) # Add short delay
                   try:
+                      # Stale client stays registered after a drop; clear it or connect() refuses.
+                      existing = member.guild.voice_client
+                      if existing:
+                          await existing.disconnect(force=True)
                       vc = await before.channel.connect()
                       if state.current_song:
                            print("Reconnected! Resuming play_next...")
@@ -451,8 +460,16 @@ class Music(commands.Cog):
         await self.play_next_internal(ctx.guild.id, ctx.voice_client, ctx)
         
     async def play_next_internal(self, guild_id: int, vc: Optional[discord.VoiceProtocol], ctx: Optional[commands.Context] = None) -> None:
+        # Loop instead of recursing: a broken queue used to blow the Python stack.
+        for _ in range(MAX_CONSECUTIVE_SKIPS):
+            if await self._play_next_once(guild_id, vc, ctx):
+                return
+        print(f"Gave up after {MAX_CONSECUTIVE_SKIPS} consecutive playback failures on guild {guild_id}")
+
+    async def _play_next_once(self, guild_id: int, vc: Optional[discord.VoiceProtocol], ctx: Optional[commands.Context] = None) -> bool:
+        """Play next track. Returns True when the caller should keep going, False to retry."""
         if not vc:
-            return
+            return True
 
         state = self._get_state(guild_id)
         loops = state.loop_mode
@@ -522,7 +539,7 @@ class Music(commands.Cog):
 
             if not entry:
                 state.current_song = None
-                return
+                return True
 
         try:
             filename: Optional[str] = None
@@ -543,13 +560,17 @@ class Music(commands.Cog):
                 raise RuntimeError(
                     f"Stream URL resolution failed after {SEARCH_RESOLVE_MAX_RETRIES} attempt(s)"
                 ) from last_resolve_error
-            
+
+            if not (vc and vc.is_connected()):
+                state.current_song = entry
+                return True
+
             state.current_song = entry
             state.add_to_history(entry)
             state.start_time = time.time()
             state.clear_pause_state()
             state.reset_votes()
-            
+
             source = discord.FFmpegPCMAudio(
                 filename,
                 before_options=self.ffmpeg_options['before_options'],
@@ -557,44 +578,47 @@ class Music(commands.Cog):
             )
             source = discord.PCMVolumeTransformer(source)
             source.volume = state.volume
-
-            if vc and vc.is_connected():
-                 vc.play(source, after=self._make_after_play(guild_id, vc, ctx))
-                 
-                 if ctx:
-                     state.last_channel_id = ctx.channel.id
-
-                 if state.last_channel_id:
-                     channel = ctx.channel if ctx else self.bot.get_channel(state.last_channel_id)
-                     if channel and isinstance(channel, discord.abc.Messageable):
-                         view = MusicPlayerView(self, guild_id)
-                         loop_msg = ""
-                         if loops == 1:
-                             loop_msg = "🔂 Loop Current"
-                         elif loops == 2:
-                             loop_msg = "🔁 Loop All"
-
-                         if state.last_np_msg_id:
-                             try:
-                                 old_msg = await channel.fetch_message(state.last_np_msg_id)
-                                 await old_msg.delete()
-                             except Exception:
-                                 pass
-
-                         title = entry.get('title', 'Unknown Title')
-                         ap_msg = ""
-                         if entry.get('is_autoplay'):
-                             st = entry.get('seed_title')
-                             ap_msg = f" 📻 *(Autoplay via {st})*" if st else " 📻 *(Autoplay)*"
-                         msg = await channel.send(f'Now playing: **{title}**{ap_msg} {loop_msg}', view=view)
-                         state.last_np_msg_id = msg.id
-            
+            vc.play(source, after=self._make_after_play(guild_id, vc, ctx))
         except Exception as e:
             print(f"Error processing song: {e}")
             title = entry.get('title', 'Unknown Title')
             # Don't spam chat for bulk/playlist failures; batch errors instead.
             self._buffer_playback_error(guild_id, title)
-            await self.play_next_internal(guild_id, vc, ctx)
+            return False
+
+        # Chat updates live outside the playback try: a Discord hiccup here
+        # must not be mistaken for a playback failure and re-trigger playback.
+        try:
+            if ctx:
+                state.last_channel_id = ctx.channel.id
+            if state.last_channel_id:
+                channel = ctx.channel if ctx else self.bot.get_channel(state.last_channel_id)
+                if channel and isinstance(channel, discord.abc.Messageable):
+                    view = MusicPlayerView(self, guild_id)
+                    loop_msg = ""
+                    if loops == 1:
+                        loop_msg = "🔂 Loop Current"
+                    elif loops == 2:
+                        loop_msg = "🔁 Loop All"
+
+                    if state.last_np_msg_id:
+                        try:
+                            old_msg = await channel.fetch_message(state.last_np_msg_id)
+                            await old_msg.delete()
+                        except Exception:
+                            pass
+
+                    title = entry.get('title', 'Unknown Title')
+                    ap_msg = ""
+                    if entry.get('is_autoplay'):
+                        st = entry.get('seed_title')
+                        ap_msg = f" 📻 *(Autoplay via {st})*" if st else " 📻 *(Autoplay)*"
+                    msg = await channel.send(f'Now playing: **{title}**{ap_msg} {loop_msg}', view=view)
+                    state.last_np_msg_id = msg.id
+        except Exception as e:
+            print(f"Failed to announce now playing: {e}")
+
+        return True
 
     @commands.command(name='join', aliases=['j'])
     @ensure_voice()
@@ -686,7 +710,7 @@ class Music(commands.Cog):
         Some ytsearch top results can fail with format-unavailable errors.
         This method probes several candidates and returns one with a usable stream URL.
         """
-        for candidate in entries[:10]:
+        for candidate in entries[:3]:
             stream_url = candidate.get('url')
             # Accept pre-resolved direct media URLs immediately.
             if (
@@ -721,7 +745,7 @@ class Music(commands.Cog):
             return None
 
         # Try wider searches so one bad top result doesn't fail the whole request.
-        for prefix in ("ytsearch1:", "ytsearch5:", "ytsearch10:", "ytsearch20:"):
+        for prefix in ("ytsearch1:", "ytsearch5:"):
             data = await self._extract_info_async(f"{prefix}{query}")
             if not data or "entries" not in data or not data["entries"]:
                 continue
